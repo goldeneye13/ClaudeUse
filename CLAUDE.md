@@ -5,9 +5,11 @@ this file is for things that aren't obvious from the code.
 
 ## Tracker
 
-Tracked under epic **[JMR-82] Claude Use Monitor** (Jira, `JMR` project).
-File new work as a child of JMR-82 rather than as a loose issue; find open work
-with JQL `parent = JMR-82 AND statusCategory != Done`.
+Tracked under epic **[DASH-20] Daystrom Dashboard** (Jira, `DASH` project).
+File new work as a child of DASH-20 rather than as a loose issue; find open work
+with JQL `parent = DASH-20 AND statusCategory != Done`. Shared server-side
+backbone (the `dash` tailnet node, hosting conventions, backups) lives under
+**[DASH-19] Infrastructure**. History before 2026-12-15 is under JMR-82.
 
 Repo: <https://github.com/goldeneye13/ClaudeUse>
 
