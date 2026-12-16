@@ -126,6 +126,26 @@ Run it from one machine only: the last machine to finish overwrites the snapshot
 Only history since the first run can be kept, so it's worth raising
 `cleanupPeriodDays` as well.
 
+### Links to other dashboards (optional)
+
+If you also use other LLM services, the header can link to their own dashboards
+(a LiteLLM admin UI, OpenRouter's activity page, and so on). Add one `[[links]]`
+table per link to `~/.config/claude-use/config.toml`, in the order you want them:
+
+```toml
+[[links]]
+name = "LiteLLM"
+url = "https://litellm.example.com/ui"
+
+[[links]]
+name = "OpenRouter"
+url = "https://openrouter.ai/activity"
+```
+
+They open in a new tab. Only `http://` and `https://` URLs are accepted, and a
+malformed entry stops the run with an error. With no `[[links]]` the header is
+unchanged.
+
 ### Auto-import (optional)
 
 Every launch of the dashboard imports first. To keep the history current without
