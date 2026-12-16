@@ -33,6 +33,10 @@ long-context premium tier on Claude 4.6+ — the full 1M window is standard rate
 ## Conventions
 
 - **Standard library only.** No dependencies; keep it that way.
+- **Standalone first.** People outside the tailnet use the public releases.
+  Every server or tailnet feature (push, links, LiteLLM, Ollama) is opt-in via
+  `config.toml`; with nothing configured the app must behave exactly as before
+  and never touch the network. Unconfigured sources stay hidden, not empty.
 - **Never commit `dashboard.html` or `*.sqlite`.** Generated output that embeds
   real local project paths. Both are gitignored — leave it that way.
 - Any rate change should be sanity-checked with a real run
