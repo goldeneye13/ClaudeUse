@@ -41,6 +41,12 @@
   }
   .wrap { max-width: 1080px; margin: 0 auto; padding: 24px 20px 56px; }
   h1 { font-size: 20px; font-weight: 650; margin: 0 0 2px; }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
+  .links { display: flex; gap: 4px 14px; flex-wrap: wrap; font-size: 12.5px; }
+  .links[hidden] { display: none; }
+  .links a { color: var(--ink-2); text-decoration: none; }
+  .links a:hover { color: var(--accent); text-decoration: underline; }
+  .links a::after { content: " \2197"; color: var(--muted); }
   .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 18px; }
 
   /* filter row */
@@ -123,7 +129,10 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>Claude Code usage</h1>
+  <div class="head">
+    <h1>Claude Code usage</h1>
+    <nav class="links" id="links" aria-label="Other dashboards" hidden></nav>
+  </div>
   <div class="sub" id="subtitle"></div>
 
   <div class="filters">
@@ -960,6 +969,17 @@ function render() {
     (name) => colorOf[MODELS.find(m => shortModel(m) === name)] || "var(--baseline)");
   renderTable("#projTable",
     projItems.map(it => ({ name: it.name, b: byProj[it.name] })), "Project", null);
+}
+
+// other services' dashboards from config.toml [[links]]; none configured, none shown
+if (DATA.links && DATA.links.length) {
+  const nav = $("#links");
+  for (const l of DATA.links) {
+    const a = el("a", null, l.name);
+    a.href = l.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+    nav.append(a);
+  }
+  nav.hidden = false;
 }
 
 $("#subtitle").textContent =

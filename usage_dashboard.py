@@ -318,20 +318,46 @@ def import_transcripts(db: Path) -> None:
 # the only copy. The live DB stays in the data dir (Drive can upload a file
 # mid-write); a snapshot goes to `data_dir` from config.toml after each import.
 
-def owned_snapshot() -> Path | None:
-    """Snapshot path from config.toml's data_dir, or None if not configured."""
+def read_config() -> dict:
+    """config.toml as a dict; {} when there is none. A broken one stops the run."""
     if not CONFIG_FILE.exists():
-        return None
+        return {}
     try:
-        data_dir = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8")).get("data_dir")
+        return tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as e:
         sys.exit(f"{CONFIG_FILE}: {e}")
+
+
+def owned_snapshot() -> Path | None:
+    """Snapshot path from config.toml's data_dir, or None if not configured."""
+    data_dir = read_config().get("data_dir")
     if not data_dir:
         return None
     # never create it: a typo or a missing drive would split the history
     if not Path(data_dir).is_dir():
         sys.exit(f"{CONFIG_FILE}: data_dir {data_dir} does not exist")
     return Path(data_dir) / DB_NAME
+
+
+# Links to other services' own dashboards (LiteLLM, OpenRouter...), shown in the
+# page header. Opt-in: none unless config.toml has [[links]] entries (DASH-26).
+
+def service_links() -> list[dict]:
+    """[[links]] from config.toml as [{name, url}], in file order; [] if none."""
+    links = read_config().get("links", [])
+    if not isinstance(links, list):
+        sys.exit(f"{CONFIG_FILE}: links must be [[links]] tables with name and url")
+    out = []
+    for i, link in enumerate(links, 1):
+        name = link.get("name") if isinstance(link, dict) else None
+        url = link.get("url") if isinstance(link, dict) else None
+        if not (isinstance(name, str) and name.strip() and isinstance(url, str)):
+            sys.exit(f"{CONFIG_FILE}: link #{i} needs a name and a url")
+        # http(s) only: anything else (javascript:, file:) has no place in an href
+        if not re.match(r"(?i)https?://[^\s]+$", url):
+            sys.exit(f"{CONFIG_FILE}: link {name!r}: url must start with http:// or https://")
+        out.append({"name": name.strip(), "url": url})
+    return out
 
 
 def seed_db(live: Path, owned: Path | None) -> None:
@@ -364,6 +390,11 @@ CONFIG_TEMPLATE = """\
 # Owned data: after every import a snapshot of the history DB goes to this
 # folder, so it survives losing the laptop. It must exist.
 {data_dir_line}
+
+# Links to other dashboards, shown in the page header in this order.
+# [[links]]
+# name = "LiteLLM"
+# url = "https://litellm.example.ts.net/ui"
 """
 
 
@@ -389,6 +420,9 @@ def set_data_dir(data_dir: Path) -> None:
     text = CONFIG_FILE.read_text(encoding="utf-8")
     line = f"data_dir = {_toml_path(data_dir)}"
     text, n = re.subn(r"(?m)^data_dir\s*=.*$", lambda _: line, text, count=1)
+    if not n:
+        # top level, so ahead of the first [table]: after one it would be that table's key
+        text, n = re.subn(r"(?m)^(?=\s*\[)", lambda _: line + "\n\n", text, count=1)
     if not n:
         text = text.rstrip("\n") + f"\n{line}\n"
     tomllib.loads(text)  # never write a config the app can't read
@@ -1062,9 +1096,9 @@ def collect(db: Path, owned: Path | None) -> dict:
         return aggregate(db)
 
 
-def render(data: dict) -> str:
+def render(data: dict, links: list[dict]) -> str:
     html = TEMPLATE.read_text(encoding="utf-8")
-    payload = json.dumps(data, separators=(",", ":"))
+    payload = json.dumps({**data, "links": links}, separators=(",", ":"))
     return html.replace("/*__DATA__*/null", payload)
 
 
@@ -1182,13 +1216,14 @@ def main() -> None:
         owned = owned_snapshot()
         seed_db(args.db, owned)
 
-    if args.import_only:
+    if args.import_only:  # no page, so no links to check
         try:
             update_history(args.db, owned)
         except DbLocked as e:
             sys.exit(str(e))  # non-zero exit: Task Scheduler shows it as Last Run Result
         return
 
+    links = service_links()  # read once: a bad entry stops the run before any work
     if args.serve:
         import html
         from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -1201,7 +1236,7 @@ def main() -> None:
                     self.send_error(404)
                     return
                 try:
-                    body, status = render(collect(args.db, owned)).encode("utf-8"), 200
+                    body, status = render(collect(args.db, owned), links).encode("utf-8"), 200
                 except DbLocked as e:
                     body, status = html.escape(str(e)).encode("utf-8"), 503
                 self.send_response(status)
@@ -1223,7 +1258,7 @@ def main() -> None:
         except DbLocked as e:
             sys.exit(str(e))
         OUT_HTML.parent.mkdir(parents=True, exist_ok=True)
-        OUT_HTML.write_text(render(data), encoding="utf-8")
+        OUT_HTML.write_text(render(data, links), encoding="utf-8")
         print_summary(data)
         print(f"\nWrote {OUT_HTML}")
         if not args.no_open:
