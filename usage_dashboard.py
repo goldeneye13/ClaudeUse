@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sqlite3
 import sys
 import tomllib
@@ -71,6 +72,11 @@ DB_NAME = "usage.sqlite"
 DEFAULT_DB = _xdg("XDG_DATA_HOME", ".local/share") / DB_NAME
 # Regenerated on every run, so it's cache.
 OUT_HTML = _xdg("XDG_CACHE_HOME", ".cache") / "dashboard.html"
+# One line per background run (the hook prints nothing), trimmed to the last
+# LOG_KEEP_LINES once it passes LOG_MAX_BYTES (DASH-31).
+RUN_LOG = _xdg("XDG_STATE_HOME", ".local/state") / f"{APP}.log"
+LOG_MAX_BYTES = 256 * 1024
+LOG_KEEP_LINES = 1000
 
 # What you actually pay for the subscription, USD/month. Change if you're on Max.
 SUBSCRIPTION_MONTHLY = 20.00
@@ -291,11 +297,12 @@ def open_db(path: Path) -> sqlite3.Connection:
     return conn
 
 
-def import_transcripts(db: Path) -> None:
+def import_transcripts(db: Path) -> tuple[int, int]:
     """Upsert everything the transcripts still hold into the history DB.
 
     Messages whose transcripts Claude Code has since deleted stay in the DB -
     that's the point. Messages still on disk are replaced, so re-runs are safe.
+    Returns (new messages, messages stored).
     """
     rows = scan()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -312,6 +319,7 @@ def import_transcripts(db: Path) -> None:
     finally:
         conn.close()
     print(f"{db}: {after - before:,} new messages, {after:,} stored")
+    return after - before, after
 
 
 # Owned data: the DB holds history Claude Code has already deleted, so it's
@@ -858,20 +866,52 @@ def disable_auto_import() -> bool:
     return True
 
 
+def log_run(mode: str, outcome: str, detail: str = "") -> None:
+    """Append one line to RUN_LOG. Never raises: it runs inside the silent hook."""
+    ts = datetime.now().astimezone().isoformat(timespec="seconds")
+    detail = " ".join(detail.split())  # one line, whatever the error looked like
+    line = f"{ts}  {__version__}  {socket.gethostname()}  {mode}  {outcome}"
+    try:
+        RUN_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with RUN_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"{line}  {detail}\n" if detail else f"{line}\n")
+        if RUN_LOG.stat().st_size > LOG_MAX_BYTES:
+            keep = RUN_LOG.read_text(encoding="utf-8").splitlines(keepends=True)
+            tmp = RUN_LOG.with_suffix(".log.tmp")
+            tmp.write_text("".join(keep[-LOG_KEEP_LINES:]), encoding="utf-8")
+            os.replace(tmp, RUN_LOG)
+    except OSError:
+        pass
+
+
+def _one_line_error(e: BaseException) -> str:
+    if isinstance(e, SystemExit):  # sys.exit("message") from a config check
+        return str(e.code)
+    if isinstance(e, DbLocked):
+        return str(e)
+    return f"{type(e).__name__}: {e}"
+
+
 def auto_import() -> None:
     """The hook itself: import, silently. Claude Code can add a SessionStart
-    hook's output to the session's context, and an error is nothing it can act on."""
+    hook's output to the session's context, and an error is nothing it can act
+    on, so the outcome goes to RUN_LOG instead."""
     import contextlib
     import io
+    import time
 
     sink = io.StringIO()
+    start = time.monotonic()
     try:
         with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
             owned = owned_snapshot()
             seed_db(DEFAULT_DB, owned)
-            update_history(DEFAULT_DB, owned)
-    except (Exception, SystemExit):  # DB locked by a viewer, bad config: next session retries
-        pass
+            new, stored = update_history(DEFAULT_DB, owned)
+    except (Exception, SystemExit) as e:  # DB locked by a viewer, bad config: next session retries
+        log_run("import", "error", _one_line_error(e))
+        return
+    log_run("import", "ok", f"{new:,} new, {stored:,} stored"
+                            f" ({time.monotonic() - start:.1f}s)")
 
 
 def uninstall() -> None:
@@ -888,7 +928,7 @@ def uninstall() -> None:
         print(f"Removed {LEGACY_CLOCK_PIDS.parent}")
     warn_scheduled_tasks()
 
-    left = [d for d in (CONFIG_FILE.parent, DEFAULT_DB.parent) if d.exists()]
+    left = [d for d in (CONFIG_FILE.parent, DEFAULT_DB.parent, RUN_LOG.parent) if d.exists()]
     try:
         data_dir = tomllib.loads(CONFIG_FILE.read_text(encoding="utf-8")).get("data_dir")
     except (OSError, tomllib.TOMLDecodeError):
@@ -897,7 +937,8 @@ def uninstall() -> None:
         left.append(Path(data_dir))
     if left:
         print("\nLeft behind (delete by hand if you're done with them):")
-        labels = {CONFIG_FILE.parent: "settings", DEFAULT_DB.parent: "history DB"}
+        labels = {CONFIG_FILE.parent: "settings", DEFAULT_DB.parent: "history DB",
+                  RUN_LOG.parent: "background-run log"}
         for d in left:
             print(f"  {d}  ({labels.get(d, 'backup snapshot')})")
 
@@ -1082,11 +1123,13 @@ def aggregate(db: Path) -> dict:
     }
 
 
-def update_history(db: Path, owned: Path | None) -> None:
+def update_history(db: Path, owned: Path | None) -> tuple[int, int]:
+    """Import, then snapshot. Returns (new messages, messages stored)."""
     with friendly_lock_errors(db):
-        import_transcripts(db)
+        counts = import_transcripts(db)
         if owned:
             snapshot(db, owned)
+    return counts
 
 
 def collect(db: Path, owned: Path | None) -> dict:

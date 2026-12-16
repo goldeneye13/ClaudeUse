@@ -58,7 +58,8 @@ To upgrade, download the new release and run `--install` again.
 To uninstall, run `claude-use --uninstall` (or use Installed apps on Windows). It
 removes the executable, the shortcuts and `~/.cache/claude-use`, and prints what
 it leaves behind for you to delete by hand if you're done with them: your settings
-(`~/.config/claude-use`), the history DB (`~/.local/share/claude-use`) and the
+(`~/.config/claude-use`), the history DB (`~/.local/share/claude-use`), the
+[auto-import log](#auto-import-optional) (`~/.local/state/claude-use`) and the
 backup copy. It removes the [auto-import](#auto-import-optional) hook and anything
 2.x left, and warns about any other scheduled task that still runs
 `claude-use`, but doesn't remove it.
@@ -71,7 +72,7 @@ The installed `claude-use` takes the same options as the script below.
 python usage_dashboard.py              # print summary, write dashboard.html, open browser
 python usage_dashboard.py --no-open    # just generate dashboard.html
 python usage_dashboard.py --serve      # live server on http://localhost:8377 (re-parses on refresh)
-python usage_dashboard.py --import-only  # just update the history DB (what the auto-import hook runs, silently)
+python usage_dashboard.py --import-only  # just update the history DB (the auto-import hook does this silently)
 python usage_dashboard.py --db PATH    # use a different history DB, one-off
 ```
 
@@ -163,6 +164,17 @@ it). Transcripts only change while you use Claude Code, so that's the only time 
 import is needed, and it takes a second or two, so there's no throttle. It prints
 nothing, since Claude Code can add a `SessionStart` hook's output to the session's
 context. If the DB is locked, it gives up quietly and the next session catches up.
+
+Instead, each run appends one line to `~/.local/state/claude-use/claude-use.log`
+(under `$XDG_STATE_HOME` if set): time, version, host, what ran, `ok` or `error`,
+and the message count or the one-line error. Look there when the history seems
+stale. Once it passes 256 KB it's cut back to the last 1,000 lines. Runs you start
+yourself print to the console as always and don't write to it.
+
+```
+2026-12-15T23:09:38-07:00  3.0.0  laptop  import  ok  12 new, 20,334 stored (2.2s)
+2026-12-15T23:10:38-07:00  3.0.0  laptop  import  error  ~/.local/share/claude-use/usage.sqlite is locked by another program (...)
+```
 
 It needs the installed executable. Your status line and other hooks are left alone,
 and `--uninstall` removes it too.
